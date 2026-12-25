@@ -21,6 +21,8 @@ import { toList } from '../utils/tags';
 import { getPricing, nextDiscountPrice, fillDiscountPrice, fillActualPrice } from '../utils/price';
 import { formatRupees } from '../components/PriceRangeSlider';
 import BulkEditModal from '../components/BulkEditModal';
+import FeaturedReorder from '../components/FeaturedReorder';
+import ProductThumb from '../components/ProductThumb';
 import useUndoHistory from '../hooks/useUndoHistory';
 import { imageUrl } from '../api/axios';
 import { invalidateCatalog } from '../data/catalog';
@@ -37,7 +39,7 @@ const byCategoryOrder = (a, b) => (a.displayOrder || 0) - (b.displayOrder || 0);
 
 const EMPTY_PRODUCT_FORM = {
   name: '', description: '', price: '', discountPrice: '', category: '', color: [], beadType: [],
-  image: '', stock: '', featuredInCarousel: false, carouselOrder: 0, displayOrder: 0
+  image: '', stock: '', featuredInCarousel: false, displayOrder: 0
 };
 
 const NUMERIC_FIELD_LABELS = { price: 'price', discountPrice: 'discount price', stock: 'stock' };
@@ -104,7 +106,8 @@ const insertAt = (list, index, item) => {
 // Labels for undo/redo
 const FIELD_NAMES = {
   name: 'name', description: 'description', color: 'colors', beadType: 'bead types', price: 'price',
-  discountPrice: 'discount price', stock: 'stock', image: 'image', featuredInCarousel: 'featured', carouselOrder: 'carousel order'
+  discountPrice: 'discount price', stock: 'stock', image: 'image', featuredInCarousel: 'featured',
+  notes: 'notes', atIndrayanis: '“at Indrayani\'s”'
 };
 const productLabel = (product) => `“${product?.name || 'Untitled product'}”`;
 const describeEdit = (product, patch) => (
@@ -263,7 +266,7 @@ const SortableCategory = ({ id, disabled, children }) => {
 
 /* ─── Sortable Product Row ─── */
 const SortableProductRow = ({
-  product, onInlineSave, onDelete, onDuplicate, onCarouselChange, onImageClick, colorSuggestions, beadSuggestions,
+  product, onInlineSave, onDelete, onDuplicate, onFeaturedChange, onUpdate, onImageClick, colorSuggestions, beadSuggestions,
   selectionMode, selected, onToggleSelect, priceRates, onFill
 }) => {
   const isTemp = isTempId(product._id);
@@ -313,7 +316,7 @@ const SortableProductRow = ({
       )}
       <td>
         <div className="product-thumb-wrap">
-          <img src={imageUrl(product.image)} alt={product.name} className="product-thumb" loading="lazy" decoding="async" onClick={() => !isTemp && onImageClick(product)} style={{ cursor: isTemp ? 'default' : 'pointer' }} title="Click to view/edit product image" />
+          <ProductThumb product={product} className="product-thumb" disabled={isTemp} onClick={onImageClick} />
           {isTemp && <span className="saving-pill">Saving…</span>}
         </div>
       </td>
@@ -349,18 +352,19 @@ const SortableProductRow = ({
           type="checkbox"
           checked={product.featuredInCarousel || false}
           disabled={isTemp}
-          onChange={(e) => onCarouselChange(product, { featuredInCarousel: e.target.checked }, 0)}
+          onChange={(e) => onFeaturedChange(product, e.target.checked)}
           style={{ cursor: 'pointer' }}
+          aria-label={`Feature ${product.name || 'product'}`}
         />
       </td>
       <td>
         <input
-          type="number"
-          value={product.carouselOrder || 0}
+          type="checkbox"
+          checked={product.atIndrayanis || false}
           disabled={isTemp}
-          onChange={(e) => onCarouselChange(product, { carouselOrder: parseInt(e.target.value, 10) || 0 }, 500)}
-          style={{ width: '60px' }}
-          min="0"
+          onChange={(e) => onUpdate(product, { atIndrayanis: e.target.checked })}
+          style={{ cursor: 'pointer' }}
+          aria-label={`${product.name || 'Product'} is at Indrayani's`}
         />
       </td>
       <td>
@@ -452,7 +456,6 @@ const Admin = () => {
   const [syncFailed, setSyncFailed] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
   const prevPendingRef = useRef(0);
-  const carouselTimersRef = useRef({});
   const inquiryTasksRef = useRef(0);
   const inquiryVersionRef = useRef(0);
   const pendingRepliesRef = useRef(0);
@@ -658,6 +661,14 @@ const Admin = () => {
     categoryNames.has(product.category) ? getProductsByCategory(product.category) : uncategorizedProducts
   );
 
+  // Homepage carousel order
+  const featuredProducts = useMemo(
+    () => products.filter(p => p.featuredInCarousel).sort((a, b) => (a.carouselOrder || 0) - (b.carouselOrder || 0)),
+    [products]
+  );
+  // Newly featured products go last
+  const nextFeaturedOrder = () => Math.max(-1, ...featuredProducts.map(p => p.carouselOrder || 0)) + 1;
+
   const colorSuggestions = useMemo(
     () => toList(products.flatMap(p => toList(p.color))),
     [products]
@@ -847,54 +858,23 @@ const Admin = () => {
     });
   };
 
-  // Featured toggles save immediately; order edits are debounced while typing
-  const handleCarouselChange = (product, patch, delay) => {
-    const id = product._id;
-    const before = { featuredInCarousel: product.featuredInCarousel || false, carouselOrder: product.carouselOrder || 0 };
-    undoHistory.record({
-      label: 'featuredInCarousel' in patch
-        ? `${patch.featuredInCarousel ? 'Feature' : 'Unfeature'} ${productLabel(product)}`
-        : `Edit carousel order of ${productLabel(product)}`,
-      mergeKey: delay > 0 ? `carousel-order-${id}` : undefined,
-      undo: () => ops.current.setCarousel(id, before),
-      redo: () => ops.current.setCarousel(id, { ...before, ...patch })
-    });
-
-    const existing = carouselTimersRef.current[id];
-    const previous = existing ? existing.previous : before;
-
-    if (existing) clearTimeout(existing.timer);
-    else changePending(1);
-
-    patchProductLocal(id, patch);
-
-    const timer = setTimeout(() => {
-      delete carouselTimersRef.current[id];
-      changePending(-1);
-      const latest = productsRef.current.find(p => p._id === id);
-      if (!latest) return;
-      const body = { featuredInCarousel: latest.featuredInCarousel || false, carouselOrder: latest.carouselOrder || 0 };
-      enqueue(
-        id,
-        () => axios.put(`/api/admin/products/${id}/carousel`, body, authConfig()),
-        (error) => {
-          setProducts(prev => prev.map(p => (
-            p._id === id && (p.featuredInCarousel || false) === body.featuredInCarousel && (p.carouselOrder || 0) === body.carouselOrder
-              ? { ...p, ...previous }
-              : p
-          )));
-          showMsg('error', error.response?.data?.message || 'Failed to update carousel settings');
-        }
-      );
-    }, delay);
-
-    carouselTimersRef.current[id] = { timer, previous };
+  const handleFeaturedChange = (product, featured) => {
+    updateProduct(
+      product,
+      featured ? { featuredInCarousel: true, carouselOrder: nextFeaturedOrder() } : { featuredInCarousel: false },
+      'Failed to update featured products',
+      { label: `${featured ? 'Feature' : 'Unfeature'} ${productLabel(product)}` }
+    );
   };
 
-  const setCarousel = (id, values) => {
-    const product = findProduct(id);
-    if (!product) return false;
-    handleCarouselChange(product, values, 0);
+  // Only sends the products whose position changed
+  const handleFeaturedReorder = (ordered) => {
+    updateProducts(new Map(
+      ordered
+        .map((p, index) => [p, index])
+        .filter(([p, index]) => p.carouselOrder !== index && !isTempId(p._id))
+        .map(([p, index]) => [p._id, { carouselOrder: index }])
+    ), 'Reorder featured products');
   };
 
   /*
@@ -997,6 +977,8 @@ const Admin = () => {
       beadType: toList(product.beadType),
       featuredInCarousel: false,
       carouselOrder: 0,
+      notes: '',
+      atIndrayanis: false,
       displayOrder: 0,
       likesCount: 0,
       rating: 0,
@@ -1090,7 +1072,12 @@ const Admin = () => {
   };
 
   // `patches` come from BulkEditModal: [{ product, patch }] for products that change
-  const handleBulkApply = (patches) => {
+  const handleBulkApply = (edits) => {
+    let order = nextFeaturedOrder();
+    const patches = edits.map(({ product, patch }) => ({
+      product,
+      patch: patch.featuredInCarousel ? { ...patch, carouselOrder: order++ } : patch
+    }));
     const label = `Edit ${patches.length} product${patches.length === 1 ? '' : 's'}`;
     undoHistory.group(label, () => {
       updateProducts(new Map(patches.map(({ product, patch }) => [product._id, patch])), label);
@@ -1179,6 +1166,7 @@ const Admin = () => {
     const payload = {
       ...productForm,
       discountPrice,
+      carouselOrder: productForm.featuredInCarousel ? nextFeaturedOrder() : 0,
       name: productForm.name.trim(),
       category: productForm.category.trim(),
       beadType: toList(productForm.beadType),
@@ -1491,6 +1479,11 @@ const Admin = () => {
 
   const handleImageClick = (product) => setSelectedImageProductId(product._id);
 
+  const handleNotesSave = (product, text) => {
+    const notes = text.trim();
+    if (notes !== (product.notes || '')) updateProduct(product, { notes }, 'Failed to save notes');
+  };
+
   const handleImageModalDescSave = (newDesc) => {
     if (!selectedImageProduct) return;
     updateProduct(selectedImageProduct, { description: newDesc }, 'Failed to update description');
@@ -1653,7 +1646,7 @@ const Admin = () => {
               <th>Discount Price</th>
               <th>Stock</th>
               <th>Featured</th>
-              <th>Order</th>
+              <th>at Indrayani's</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -1666,7 +1659,8 @@ const Admin = () => {
                   onInlineSave={handleInlineSave}
                   onDelete={handleDeleteProduct}
                   onDuplicate={handleDuplicateProduct}
-                  onCarouselChange={handleCarouselChange}
+                  onFeaturedChange={handleFeaturedChange}
+                  onUpdate={updateProduct}
                   onImageClick={handleImageClick}
                   colorSuggestions={colorSuggestions}
                   beadSuggestions={beadSuggestions}
@@ -1772,7 +1766,7 @@ const Admin = () => {
 
   /* ─── Undo / redo ─── */
   ops.current = {
-    editProduct, applyOrderIds, setCarousel, removeProduct, restoreProduct, updateProducts,
+    editProduct, applyOrderIds, removeProduct, restoreProduct, updateProducts,
     applyCategoryOrderIds, editCategory, removeCategory, restoreCategory
   };
 
@@ -1932,8 +1926,17 @@ const Admin = () => {
           )}
 
           <p className="admin-hint">
-            💡 Double-click Name, Colors, Bead Types, Price, Discount Price or Stock cells to edit inline. Fill sets a price from the rates above. Drag rows to reorder products, and the grip beside a category name to reorder categories. Changes save in the background.
+            💡 Double-click Name, Colors, Bead Types, Price, Discount Price or Stock cells to edit inline. Fill sets a price from the rates above. Click a product image to add notes, and hover over it to read them. Drag rows to reorder products, and the grip beside a category name to reorder categories. Changes save in the background.
           </p>
+
+          <FeaturedReorder
+            products={featuredProducts}
+            sensors={sensors}
+            isTempId={isTempId}
+            onReorder={handleFeaturedReorder}
+            onRemove={(product) => handleFeaturedChange(product, false)}
+            onImageClick={handleImageClick}
+          />
 
           <div className="tree-structure">
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleCategoryDragEnd}>
@@ -2204,17 +2207,11 @@ const Admin = () => {
                     placeholder="e.g., Glass, Crystal — press Enter after each"
                   />
                 </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <input type="checkbox" checked={productForm.featuredInCarousel} onChange={(e) => setProductForm({ ...productForm, featuredInCarousel: e.target.checked })} style={{ width: 'auto' }} />
-                      Featured in Carousel
-                    </label>
-                  </div>
-                  <div className="form-group">
-                    <label>Carousel Order</label>
-                    <input type="number" value={productForm.carouselOrder} onChange={(e) => setProductForm({ ...productForm, carouselOrder: parseInt(e.target.value, 10) || 0 })} min="0" />
-                  </div>
+                <div className="form-group">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <input type="checkbox" checked={productForm.featuredInCarousel} onChange={(e) => setProductForm({ ...productForm, featuredInCarousel: e.target.checked })} style={{ width: 'auto' }} />
+                    Featured in Carousel
+                  </label>
                 </div>
                 <div className="form-group">
                   <label>Product Image</label>
@@ -2273,6 +2270,18 @@ const Admin = () => {
                       value={selectedImageProduct.description || ''}
                       onSave={handleImageModalDescSave}
                     />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="product-notes">Notes</label>
+                    <textarea
+                      key={selectedImageProduct._id}
+                      id="product-notes"
+                      rows="4"
+                      defaultValue={selectedImageProduct.notes || ''}
+                      onBlur={(e) => handleNotesSave(selectedImageProduct, e.target.value)}
+                      aria-describedby="product-notes-hint"
+                    />
+                    <small id="product-notes-hint" className="notes-hint">Only admins see this. Saves when you click away.</small>
                   </div>
                 </div>
               </div>
