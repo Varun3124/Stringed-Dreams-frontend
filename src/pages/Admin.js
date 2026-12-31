@@ -26,12 +26,15 @@ import ProductThumb from '../components/ProductThumb';
 import useUndoHistory from '../hooks/useUndoHistory';
 import { imageUrl } from '../api/axios';
 import { invalidateCatalog } from '../data/catalog';
+import { readAdminCache, saveAdminCache } from '../data/adminCache';
 
 /* ─── Helpers for optimistic updates ─── */
 const TEMP_PREFIX = 'temp-';
 const isTempId = (id) => String(id).startsWith(TEMP_PREFIX);
 const makeTempId = () => `${TEMP_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const UNCATEGORIZED_KEY = '__uncategorized__';
+const MAX_LOAD_ATTEMPTS = 20;
+const LOAD_RETRY_MS = 3000;
 const PLACEHOLDER_IMAGE = 'https://via.placeholder.com/300';
 const byDisplayOrder = (a, b) => (a.displayOrder || 0) - (b.displayOrder || 0);
 // Categories in dashboard order. Never by name: the sort is stable, so ties keep their place.
@@ -401,8 +404,12 @@ const Admin = () => {
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState('products');
-  const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
+  // Starts from the last loaded copy, which can't be edited until the server's copy replaces it
+  const [cached] = useState(readAdminCache);
+  const [products, setProducts] = useState(cached?.products || []);
+  const [categories, setCategories] = useState(cached?.categories || []);
+  const [loadState, setLoadState] = useState('loading'); // 'loading', 'ready' or an error message
+  const [loadKey, setLoadKey] = useState(0);
   const undoHistory = useUndoHistory();
   const [historyNotice, setHistoryNotice] = useState(null);
   const historyNoticeTimerRef = useRef(null);
@@ -528,34 +535,43 @@ const Admin = () => {
 
   useEffect(() => {
     if (!user || user.role !== 'admin') { navigate('/'); return; }
-    fetchData();
+    const controller = new AbortController();
+    loadData(controller.signal);
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, navigate]);
+  }, [user, navigate, loadKey]);
 
   useEffect(() => {
     if (activeTab === 'inquiries' && inquiries.length === 0) fetchInquiries();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
-  const fetchData = async () => { await Promise.all([fetchProducts(), fetchCategories()]); };
-
-  const fetchProducts = async () => {
-    try {
-      if (!user?.token) { showMsg('error', 'No auth token. Please login again.'); return; }
-      const { data } = await axios.get('/api/admin/products', authConfig());
-      setProducts(data);
-    } catch (error) { showMsg('error', error.response?.data?.message || 'Failed to fetch products'); }
-  };
-
-  const fetchCategories = async () => {
-    try {
-      if (!user?.token) { showMsg('error', 'No auth token.'); return; }
-      const { data } = await axios.get('/api/admin/categories', authConfig());
-      setCategories(data);
-      const expanded = {};
-      data.forEach(cat => { expanded[cat._id] = false; });
-      setExpandedCategories(expanded);
-    } catch (error) { showMsg('error', error.response?.data?.message || 'Failed to fetch categories'); }
+  // A sleeping server can refuse or drop requests while it wakes, so those are retried
+  const loadData = async (signal) => {
+    setLoadState('loading');
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const config = { ...authConfig(), signal };
+        const [{ data: loadedProducts }, { data: loadedCategories }] = await Promise.all([
+          axios.get('/api/admin/products', config),
+          axios.get('/api/admin/categories', config)
+        ]);
+        setProducts(loadedProducts);
+        setCategories(loadedCategories);
+        saveAdminCache(loadedProducts, loadedCategories);
+        setLoadState('ready');
+        return;
+      } catch (error) {
+        if (signal.aborted) return;
+        const status = error.response?.status;
+        if ((status && status < 500) || attempt === MAX_LOAD_ATTEMPTS) {
+          setLoadState(error.response?.data?.message || "Couldn't reach the server");
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, LOAD_RETRY_MS));
+        if (signal.aborted) return;
+      }
+    }
   };
 
   // Poll results are ignored while inquiry changes are in flight, so they can't undo them
@@ -1868,8 +1884,29 @@ const Admin = () => {
       </AnimatePresence>
 
       {/* ═══════ PRODUCTS TAB ═══════ */}
-      {activeTab === 'products' && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
+      {activeTab === 'products' && loadState !== 'ready' && (
+        <div className={`admin-load-status ${loadState === 'loading' ? '' : 'failed'}`} role="status">
+          {loadState === 'loading' ? (
+            <>
+              Loading the latest products. If the server was asleep, this can take up to a minute.
+              {cached && ' Until then you can look at your last loaded list, but not edit it.'}
+            </>
+          ) : (
+            <>
+              {loadState}.
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setLoadKey(k => k + 1)}>Try again</button>
+            </>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'products' && (loadState === 'ready' || cached) && (
+        <motion.div
+          inert={loadState === 'ready' ? undefined : ''}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.3 }}
+        >
           <div className="admin-toolbar">
             <button className="btn btn-primary" onClick={() => { setProductForm(EMPTY_PRODUCT_FORM); setShowProductForm(true); }}>
               <FaPlus /> Add Product
