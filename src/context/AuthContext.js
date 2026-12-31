@@ -1,5 +1,6 @@
 import React, { createContext, useState, useContext } from 'react';
 import axios from '../api/axios';
+import { clearAdminCache } from '../data/adminCache';
 
 const AuthContext = createContext();
 
@@ -57,6 +58,7 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     setUser(null);
     localStorage.removeItem('userInfo');
+    clearAdminCache();
   };
 
   const updateProfile = async (userData) => {
