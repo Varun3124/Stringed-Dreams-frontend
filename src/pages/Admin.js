@@ -196,7 +196,7 @@ const InlineEditCell = ({ value, onSave, type = 'text', disabled = false }) => {
 };
 
 /* ─── Inline Editable Multi-Value Cell (colors, bead types) ─── */
-const InlineTagCell = ({ value, onSave, suggestions, swatches = false, label, disabled = false }) => {
+const InlineTagCell = ({ value, onSave, suggestions, colorsFrom, swatches = false, label, disabled = false }) => {
   const values = toList(value);
   const [editing, setEditing] = useState(false);
   const [editValues, setEditValues] = useState(values);
@@ -218,6 +218,7 @@ const InlineTagCell = ({ value, onSave, suggestions, swatches = false, label, di
         value={editValues}
         onChange={setEditValues}
         suggestions={suggestions}
+        colorsFrom={colorsFrom}
         swatches={swatches}
         label={label}
         autoFocus
@@ -321,7 +322,7 @@ const SortableProductRow = ({
         </div>
       </td>
       <td><InlineEditCell value={product.name} onSave={(v) => onInlineSave(product, 'name', v)} disabled={isTemp} /></td>
-      <td><InlineTagCell value={product.color} onSave={(v) => onInlineSave(product, 'color', v)} suggestions={colorSuggestions} swatches label="Add color" disabled={isTemp} /></td>
+      <td><InlineTagCell value={product.color} onSave={(v) => onInlineSave(product, 'color', v)} suggestions={colorSuggestions} colorsFrom={product.image} swatches label="Add color" disabled={isTemp} /></td>
       <td><InlineTagCell value={product.beadType} onSave={(v) => onInlineSave(product, 'beadType', v)} suggestions={beadSuggestions} label="Add bead type" disabled={isTemp} /></td>
       <td className="price-cell">
         <InlineEditCell value={product.price} onSave={(v) => onInlineSave(product, 'price', v)} type="number" disabled={isTemp} />
@@ -2192,6 +2193,7 @@ const Admin = () => {
                     value={productForm.color}
                     onChange={(colors) => setProductForm(prev => ({ ...prev, color: colors }))}
                     suggestions={colorSuggestions}
+                    colorsFrom={imagePreview}
                     swatches
                     label="Add color"
                     placeholder="e.g., Blue, Gold — press Enter after each"
