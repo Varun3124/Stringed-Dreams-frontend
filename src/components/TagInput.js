@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
 import { FaTimes } from 'react-icons/fa';
 import { toList, tagKey, cssSwatch } from '../utils/tags';
+import { readImageColors } from '../utils/imageColors';
 
 const Swatch = ({ value }) => {
   const swatch = cssSwatch(value);
@@ -27,12 +28,14 @@ export const TagChips = ({ values, swatches = false, className = '' }) => {
  * Tag-style input for a multi-value product field (colors, bead types).
  * Enter or comma adds a value, Backspace on an empty input removes the last one,
  * pasting "red, blue" adds both. In inline mode, `onCommit` receives the final list
- * on blur / Enter and `onCancel` fires on Escape.
+ * on blur / Enter and `onCancel` fires on Escape. With `colorsFrom` (an image), the
+ * suggestions start with the colors found in it, most likely first.
  */
 const TagInput = ({
   value,
   onChange,
-  suggestions = [],
+  suggestions: knownValues = [],
+  colorsFrom,
   swatches = false,
   placeholder = 'Add…',
   label = 'Add value',
@@ -42,11 +45,30 @@ const TagInput = ({
   className = ''
 }) => {
   const [draft, setDraft] = useState('');
+  const [imageColors, setImageColors] = useState([]);
   const containerRef = useRef(null);
   const inputRef = useRef(null);
   const finishedRef = useRef(false);
   const listId = useId();
   const values = toList(value);
+  const suggestions = toList([...imageColors, ...knownValues]);
+
+  useEffect(() => {
+    let current = true;
+    setImageColors([]);
+    readImageColors(colorsFrom).then((colors) => { if (current) setImageColors(colors); });
+    return () => { current = false; };
+  }, [colorsFrom]);
+
+  // Open the dropdown once the image's colors are in, if the admin is already in the field
+  useEffect(() => {
+    if (imageColors.length === 0 || document.activeElement !== inputRef.current) return;
+    try {
+      inputRef.current.showPicker();
+    } catch {
+      // Not supported or not allowed by the browser; the list still opens on click or arrow down
+    }
+  }, [imageColors]);
 
   useEffect(() => {
     if (autoFocus) inputRef.current?.focus();
