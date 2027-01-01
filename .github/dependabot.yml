@@ -1,16 +1,27 @@
-# Weekly pull requests for outdated npm packages, GitHub Actions and Docker base images
+# One pull request a month covering outdated npm packages, GitHub Actions and Docker base images
 version: 2
+multi-ecosystem-groups:
+  monthly-updates:
+    schedule:
+      interval: monthly
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+    patterns: ["*"]
+    multi-ecosystem-group: monthly-updates
+    # Major versions can need code changes, so upgrade those by hand
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  # Majors allowed: actions pinned as @v5 only ever get major updates
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
+    patterns: ["*"]
+    multi-ecosystem-group: monthly-updates
   - package-ecosystem: docker
     directory: /
-    schedule:
-      interval: weekly
+    patterns: ["*"]
+    multi-ecosystem-group: monthly-updates
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
