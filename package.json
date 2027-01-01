@@ -6,12 +6,12 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "axios": "^1.6.2",
-    "framer-motion": "^12.34.3",
+    "axios": "^1.23.0",
+    "framer-motion": "^12.43.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-icons": "^4.12.0",
-    "react-router-dom": "^6.20.0"
+    "react-router-dom": "^6.30.6"
   },
   "scripts": {
     "start": "react-scripts start",
